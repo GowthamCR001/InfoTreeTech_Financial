@@ -23,6 +23,24 @@ import {
   deleteTeamMember,
   purgeSoftDeletedUsers
 } from '../services/teamService';
+import {
+  subscribePersonalExpenses,
+  addPersonalExpense,
+  updatePersonalExpense,
+  deletePersonalExpense,
+  toggleExpenseSettlement,
+  addExpensePerson
+} from '../services/personalExpenseService';
+import {
+  subscribeTasks,
+  createTask,
+  createMultipleTasks,
+  updateTask,
+  toggleTaskStatus,
+  moveTaskToNextDay,
+  deleteTask,
+  getNextDayString
+} from '../services/taskService.js';
 import { 
   calculateTotals, 
   computeRunningBalances, 
@@ -46,6 +64,9 @@ export function FinanceProvider({ children }) {
   const [auditLogs, setAuditLogs] = useState(INITIAL_AUDIT_LOGS);
   const [teamMembers, setTeamMembers] = useState(INITIAL_USERS);
   const [archivedMembers, setArchivedMembers] = useState([]);
+  const [personalExpenses, setPersonalExpenses] = useState([]);
+  const [personalSpenders, setPersonalSpenders] = useState([]);
+  const [tasks, setTasks] = useState([]);
   const [isLoadingData, setIsLoadingData] = useState(!isDemoMode);
   const [errorNotice, setErrorNotice] = useState(null);
 
@@ -61,6 +82,8 @@ export function FinanceProvider({ children }) {
     let unsubTransactions = () => {};
     let unsubAudit = () => {};
     let unsubUsers = () => {};
+    let unsubPersonalExp = () => {};
+    let unsubTasks = () => {};
 
     try {
       // 1. Subscribe Company Settings
@@ -88,14 +111,33 @@ export function FinanceProvider({ children }) {
           (data) => setAuditLogs(data),
           (err) => console.warn('Audit logs permission/stream notice:', err.message)
         );
-        unsubUsers = subscribeUsers(
-          (active, archived) => {
-            setTeamMembers(active);
-            setArchivedMembers(archived || []);
-          },
-          (err) => console.warn('Users stream notice:', err.message)
-        );
       }
+
+      // 4. Subscribe Team Members (for all authenticated members)
+      unsubUsers = subscribeUsers(
+        (active, archived) => {
+          setTeamMembers(active);
+          setArchivedMembers(archived || []);
+        },
+        (err) => console.warn('Users stream notice:', err.message)
+      );
+
+      // 5. Subscribe Personal Expenses (for all authenticated members)
+      unsubPersonalExp = subscribePersonalExpenses(
+        ({ expenses, spenders }) => {
+          setPersonalExpenses(expenses);
+          setPersonalSpenders(spenders);
+        },
+        (err) => console.warn('Personal expenses stream notice:', err.message)
+      );
+
+      // 6. Subscribe Tasks (for all authenticated members)
+      unsubTasks = subscribeTasks(
+        (allTasks) => {
+          setTasks(allTasks);
+        },
+        (err) => console.warn('Tasks stream notice:', err.message)
+      );
     } catch (err) {
       console.error('Firestore subscription error:', err);
       setIsLoadingData(false);
@@ -106,6 +148,8 @@ export function FinanceProvider({ children }) {
       unsubTransactions();
       unsubAudit();
       unsubUsers();
+      unsubPersonalExp();
+      unsubTasks();
     };
   }, [isDemoMode, currentUser]);
 
@@ -160,6 +204,103 @@ export function FinanceProvider({ children }) {
   const transactionsWithRunningBalance = useMemo(() => {
     return computeRunningBalances(companySettings.openingBalance, activeTransactions, 'desc');
   }, [companySettings.openingBalance, activeTransactions]);
+
+  // Personal Expenses metrics and per-person breakdown (COMPLETELY SEPARATE FROM LEDGER)
+  const personalExpenseMetrics = useMemo(() => {
+    let totalSpentPaise = 0;
+    let pendingPaise = 0;
+    let settledPaise = 0;
+
+    const personMap = {};
+
+    for (const exp of personalExpenses) {
+      const paise = exp.amountInPaise !== undefined ? exp.amountInPaise : toPaise(exp.amount);
+      totalSpentPaise += paise;
+
+      const isSettled = exp.status === 'SETTLED';
+      if (isSettled) {
+        settledPaise += paise;
+      } else {
+        pendingPaise += paise;
+      }
+
+      const pKey = (exp.spentByPerson || exp.personName || 'Team Member').trim();
+      if (!personMap[pKey]) {
+        personMap[pKey] = {
+          name: pKey,
+          personId: exp.personId,
+          totalSpentPaise: 0,
+          pendingPaise: 0,
+          settledPaise: 0,
+          count: 0,
+        };
+      }
+
+      personMap[pKey].totalSpentPaise += paise;
+      personMap[pKey].count += 1;
+      if (isSettled) {
+        personMap[pKey].settledPaise += paise;
+      } else {
+        personMap[pKey].pendingPaise += paise;
+      }
+    }
+
+    const byPerson = Object.values(personMap).map(p => ({
+      ...p,
+      totalSpent: p.totalSpentPaise / 100,
+      pending: p.pendingPaise / 100,
+      settled: p.settledPaise / 100,
+    })).sort((a, b) => b.totalSpent - a.totalSpent);
+
+    return {
+      totalSpent: totalSpentPaise / 100,
+      totalPending: pendingPaise / 100,
+      totalSettled: settledPaise / 100,
+      count: personalExpenses.length,
+      byPerson,
+    };
+  }, [personalExpenses]);
+
+  // Task metrics calculation (Daily tasks, meetings, follow-ups, payment collections)
+  const taskMetrics = useMemo(() => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    let pendingCount = 0;
+    let inProgressCount = 0;
+    let completedCount = 0;
+    let todayCount = 0;
+    let overdueCount = 0;
+    let paymentPendingAmount = 0;
+
+    for (const t of tasks) {
+      const isDone = t.status === 'COMPLETED';
+      if (isDone) {
+        completedCount++;
+      } else {
+        pendingCount++;
+        if (t.status === 'IN_PROGRESS') {
+          inProgressCount++;
+        }
+        if (t.dueDate === todayStr) {
+          todayCount++;
+        } else if (t.dueDate && t.dueDate < todayStr) {
+          overdueCount++;
+        }
+        if (t.category === 'PAYMENT_COLLECTION' && t.collectionAmount) {
+          paymentPendingAmount += Number(t.collectionAmount || 0);
+        }
+      }
+    }
+
+    return {
+      total: tasks.length,
+      pendingCount,
+      inProgressCount,
+      completedCount,
+      todayCount,
+      overdueCount,
+      paymentPendingAmount,
+    };
+  }, [tasks]);
 
   // Add Transaction
   const handleAddTransaction = async (txData) => {
@@ -479,6 +620,238 @@ export function FinanceProvider({ children }) {
     return result;
   };
 
+  // =========================================================================
+  // PERSONAL EXPENSES ACTIONS (Team Out-of-Pocket Spends)
+  // =========================================================================
+
+  const handleAddPersonalExpense = async (expenseData) => {
+    if (!currentUser) throw new Error('You must be signed in.');
+
+    if (isDemoMode) {
+      const numAmount = parseFloat(expenseData.amount);
+      const newExp = {
+        id: `pexp_demo_${Date.now()}`,
+        personId: expenseData.personId || currentUser.uid,
+        spentByPerson: expenseData.spentByPerson || currentUser.displayName || 'Team Member',
+        amount: numAmount,
+        amountInPaise: toPaise(numAmount),
+        reason: expenseData.reason,
+        description: expenseData.description,
+        date: expenseData.date || new Date().toISOString().split('T')[0],
+        paymentMethod: expenseData.paymentMethod || 'Personal UPI',
+        status: expenseData.status || 'PENDING',
+        createdAt: new Date().toISOString(),
+        createdBy: currentUser.uid,
+        createdByName: currentUser.displayName,
+      };
+      setPersonalExpenses(prev => [newExp, ...prev]);
+      return newExp;
+    }
+
+    return await addPersonalExpense(expenseData, currentUser);
+  };
+
+  const handleEditPersonalExpense = async (expenseId, updatedFields) => {
+    if (!currentUser) throw new Error('You must be signed in.');
+
+    if (isDemoMode) {
+      setPersonalExpenses(prev => prev.map(e => {
+        if (e.id === expenseId) {
+          const numAmount = updatedFields.amount !== undefined ? parseFloat(updatedFields.amount) : e.amount;
+          return {
+            ...e,
+            ...updatedFields,
+            amount: numAmount,
+            amountInPaise: toPaise(numAmount),
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        return e;
+      }));
+      return;
+    }
+
+    return await updatePersonalExpense(expenseId, updatedFields, currentUser);
+  };
+
+  const handleDeletePersonalExpense = async (expenseId) => {
+    if (!currentUser) throw new Error('You must be signed in.');
+
+    if (isDemoMode) {
+      setPersonalExpenses(prev => prev.filter(e => e.id !== expenseId));
+      return { success: true };
+    }
+
+    return await deletePersonalExpense(expenseId, currentUser);
+  };
+
+  const handleToggleExpenseSettlement = async (expenseId, targetStatus) => {
+    if (!currentUser) throw new Error('You must be signed in.');
+
+    if (isDemoMode) {
+      setPersonalExpenses(prev => prev.map(e => {
+        if (e.id === expenseId) {
+          const newStatus = targetStatus || (e.status === 'SETTLED' ? 'PENDING' : 'SETTLED');
+          return {
+            ...e,
+            status: newStatus,
+            settledAt: newStatus === 'SETTLED' ? new Date().toISOString() : null,
+            settledBy: newStatus === 'SETTLED' ? (currentUser.displayName || currentUser.email) : null,
+          };
+        }
+        return e;
+      }));
+      return;
+    }
+
+    return await toggleExpenseSettlement(expenseId, targetStatus, currentUser);
+  };
+
+  const handleAddExpensePerson = async (personData) => {
+    if (!currentUser || currentUser.role !== 'ADMIN') {
+      throw new Error('Only administrators can add new team persons.');
+    }
+
+    if (isDemoMode) {
+      const newPerson = {
+        id: `spender_demo_${Date.now()}`,
+        uid: `spender_demo_${Date.now()}`,
+        name: personData.displayName.trim(),
+        displayName: personData.displayName.trim(),
+        email: personData.email || '',
+        phoneNumber: personData.phoneNumber || '',
+        role: 'TEAM_MEMBER',
+        isPersonalSpender: true,
+      };
+      setPersonalSpenders(prev => [...prev, newPerson]);
+      return newPerson;
+    }
+
+    return await addExpensePerson(personData, currentUser);
+  };
+
+  // =========================================================================
+  // TASK MANAGEMENT ACTIONS (Daily tasks, meetings, follow-ups, collections)
+  // =========================================================================
+
+  const handleCreateTask = async (taskData) => {
+    if (!currentUser) throw new Error('You must be signed in.');
+
+    if (isDemoMode) {
+      const newTask = {
+        id: `task_demo_${Date.now()}`,
+        ...taskData,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        createdBy: currentUser.uid,
+        createdByName: currentUser.displayName || 'Authorized Member',
+        postponeCount: 0,
+        history: [],
+      };
+      setTasks(prev => [newTask, ...prev]);
+      return newTask;
+    }
+
+    return await createTask(taskData, currentUser);
+  };
+
+  const handleCreateMultipleTasks = async (tasksArray) => {
+    if (!currentUser) throw new Error('You must be signed in.');
+
+    if (isDemoMode) {
+      const created = tasksArray.map((t, idx) => ({
+        id: `task_demo_${Date.now()}_${idx}`,
+        ...t,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        createdBy: currentUser.uid,
+        createdByName: currentUser.displayName || 'Authorized Member',
+        postponeCount: 0,
+        history: [],
+      }));
+      setTasks(prev => [...created, ...prev]);
+      return created;
+    }
+
+    return await createMultipleTasks(tasksArray, currentUser);
+  };
+
+  const handleUpdateTask = async (taskId, updatedFields) => {
+    if (!currentUser) throw new Error('You must be signed in.');
+
+    if (isDemoMode) {
+      setTasks(prev => prev.map(t => t.id === taskId ? { ...t, ...updatedFields } : t));
+      return;
+    }
+
+    return await updateTask(taskId, updatedFields, currentUser);
+  };
+
+  const handleToggleTaskStatus = async (taskId, targetStatus) => {
+    if (!currentUser) throw new Error('You must be signed in.');
+
+    if (isDemoMode) {
+      setTasks(prev => prev.map(t => {
+        if (t.id === taskId) {
+          const isDone = targetStatus === 'COMPLETED';
+          return {
+            ...t,
+            status: isDone ? 'COMPLETED' : 'PENDING',
+            completedAt: isDone ? new Date().toISOString() : null,
+            completedBy: isDone ? (currentUser.displayName || currentUser.email) : null,
+          };
+        }
+        return t;
+      }));
+      return;
+    }
+
+    return await toggleTaskStatus(taskId, targetStatus, currentUser);
+  };
+
+  const handleMoveTaskToNextDay = async (taskId) => {
+    if (!currentUser) throw new Error('You must be signed in.');
+
+    if (isDemoMode) {
+      setTasks(prev => prev.map(t => {
+        if (t.id === taskId) {
+          const nextDay = getNextDayString(t.dueDate);
+          return {
+            ...t,
+            dueDate: nextDay,
+            status: 'PENDING',
+            postponeCount: (t.postponeCount || 0) + 1,
+            history: [
+              ...(t.history || []),
+              {
+                action: 'MOVED_TO_NEXT_DAY',
+                from: t.dueDate,
+                to: nextDay,
+                movedAt: new Date().toISOString(),
+                movedBy: currentUser.displayName || currentUser.email,
+              }
+            ],
+          };
+        }
+        return t;
+      }));
+      return;
+    }
+
+    return await moveTaskToNextDay(taskId, currentUser);
+  };
+
+  const handleDeleteTask = async (taskId) => {
+    if (!currentUser) throw new Error('You must be signed in.');
+
+    if (isDemoMode) {
+      setTasks(prev => prev.filter(t => t.id !== taskId));
+      return { success: true };
+    }
+
+    return await deleteTask(taskId, currentUser);
+  };
+
   const value = {
     companySettings,
     transactions: activeTransactions,
@@ -489,6 +862,11 @@ export function FinanceProvider({ children }) {
     auditLogs,
     teamMembers,
     archivedMembers,
+    personalExpenses,
+    personalSpenders,
+    personalExpenseMetrics,
+    tasks,
+    taskMetrics,
     isLoadingData,
     errorNotice,
     setErrorNotice,
@@ -504,6 +882,17 @@ export function FinanceProvider({ children }) {
     deleteTeamMember: handleDeleteTeamMember,
     purgeArchivedMembers: handlePurgeArchivedMembers,
     purgeAllTransactions: handlePurgeAllTransactions,
+    addPersonalExpense: handleAddPersonalExpense,
+    editPersonalExpense: handleEditPersonalExpense,
+    deletePersonalExpense: handleDeletePersonalExpense,
+    toggleExpenseSettlement: handleToggleExpenseSettlement,
+    addExpensePerson: handleAddExpensePerson,
+    createTask: handleCreateTask,
+    createMultipleTasks: handleCreateMultipleTasks,
+    updateTask: handleUpdateTask,
+    toggleTaskStatus: handleToggleTaskStatus,
+    moveTaskToNextDay: handleMoveTaskToNextDay,
+    deleteTask: handleDeleteTask,
   };
 
   return <FinanceContext.Provider value={value}>{children}</FinanceContext.Provider>;

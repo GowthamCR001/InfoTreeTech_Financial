@@ -8,10 +8,11 @@ import {
   XCircle, 
   Clock, 
   Mail, 
-  HelpCircle,
-  AlertTriangle,
-  Edit3,
-  Trash2
+  HelpCircle, 
+  AlertTriangle, 
+  Edit3, 
+  Trash2, 
+  Wallet 
 } from 'lucide-react';
 import { useFinance } from '../context/FinanceContext';
 import { useAuth } from '../context/AuthContext';
@@ -20,6 +21,7 @@ import { ConfirmModal } from '../components/common/ConfirmModal';
 import { AdminBootstrapModal } from '../components/setup/AdminBootstrapModal';
 import { ProvisionMemberModal } from '../components/team/ProvisionMemberModal';
 import { EditMemberModal } from '../components/team/EditMemberModal';
+import { AddPersonalExpenseModal } from '../components/personal/AddPersonalExpenseModal';
 import { formatDisplayDateTime } from '../utils/dateUtils';
 
 export function TeamPage() {
@@ -30,13 +32,15 @@ export function TeamPage() {
     provisionMember,
     editTeamMember,
     updateMemberPermissions,
-    deleteTeamMember
+    deleteTeamMember,
+    addPersonalExpense
   } = useFinance();
   const { currentUser, isAdmin } = useAuth();
 
   const [isProvisionModalOpen, setIsProvisionModalOpen] = useState(false);
   const [isBootstrapModalOpen, setIsBootstrapModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState(null);
+  const [personalSpendMember, setPersonalSpendMember] = useState(null);
   const [targetUser, setTargetUser] = useState(null);
   const [modalAction, setModalAction] = useState(null); // 'toggleStatus' | 'toggleRole' | 'deleteUser'
   const [isLoading, setIsLoading] = useState(false);
@@ -268,6 +272,16 @@ export function TeamPage() {
 
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
+                        {/* Record Personal Spend for this member */}
+                        <button
+                          onClick={() => setPersonalSpendMember(member)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-indigo-200 text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 hover:border-indigo-300 transition-colors shadow-2xs cursor-pointer"
+                          title={`Record personal amount spent for the company by ${member.displayName || 'this member'}`}
+                        >
+                          <Wallet className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>+ Spend</span>
+                        </button>
+
                         {/* Edit Member Details */}
                         <button
                           onClick={() => setEditingMember(member)}
@@ -349,6 +363,19 @@ export function TeamPage() {
         onClose={() => setIsProvisionModalOpen(false)}
         onProvision={provisionMember}
       />
+
+      {/* Record Personal Out-of-Pocket Spend Modal */}
+      {personalSpendMember && (
+        <AddPersonalExpenseModal
+          isOpen={Boolean(personalSpendMember)}
+          onClose={() => setPersonalSpendMember(null)}
+          onSubmit={async (data) => {
+            await addPersonalExpense(data);
+          }}
+          spenders={teamMembers}
+          initialPerson={personalSpendMember}
+        />
+      )}
 
       {/* Bootstrap instructions modal */}
       <AdminBootstrapModal

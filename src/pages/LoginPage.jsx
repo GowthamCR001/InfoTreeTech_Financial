@@ -287,11 +287,6 @@ export function LoginPage() {
                       onClick={() => {
                         setAuthError(null);
                         setPhoneStep('otp');
-                        const cleanDigits = nationalNumber.replace(/[\s-]/g, '');
-                        const fullPhone = `${countryCode}${cleanDigits}`;
-                        if (TEST_OTP_LOOKUP[fullPhone]) {
-                          setOtpCode(TEST_OTP_LOOKUP[fullPhone]);
-                        }
                       }}
                       className="text-xs text-sky-400 hover:text-sky-300 font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >

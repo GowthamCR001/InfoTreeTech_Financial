@@ -8,6 +8,8 @@ import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { TeamPage } from './pages/TeamPage';
+import { PersonalExpensesPage } from './pages/PersonalExpensesPage';
+import { TaskManagementPage } from './pages/TaskManagementPage';
 import { LoginPage } from './pages/LoginPage';
 import { TransactionFormModal } from './components/transactions/TransactionFormModal';
 import { FirebaseConfigModal } from './components/setup/FirebaseConfigModal';
@@ -89,6 +91,16 @@ function MainApp() {
           title: 'Transaction Register',
           subtitle: 'Searchable chronological transaction record with calculated running balance',
         };
+      case 'personal-expenses':
+        return {
+          title: 'Team Personal Spends',
+          subtitle: 'Track out-of-pocket expenses paid by team members (separate from company ledger)',
+        };
+      case 'tasks':
+        return {
+          title: 'Task Management & Follow-ups',
+          subtitle: 'Daily operations, meetings, schedules, payment collections, and next-day follow-ups',
+        };
       case 'reports':
         return {
           title: 'Financial Reports',
@@ -142,6 +154,10 @@ function MainApp() {
           onAddDebit={handleOpenAddDebit}
         />
       )}
+
+      {currentTab === 'personal-expenses' && <PersonalExpensesPage />}
+
+      {currentTab === 'tasks' && <TaskManagementPage />}
 
       {currentTab === 'reports' && <ReportsPage />}
 

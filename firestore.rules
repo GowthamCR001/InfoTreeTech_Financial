@@ -175,6 +175,56 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // =========================================================================
+    // 5. PERSONAL EXPENSES COLLECTION (Out-of-Pocket Team Spends)
+    // Schema: personId, spentByPerson, amount, amountInPaise, reason, description,
+    //         date, paymentMethod, status, createdBy, createdAt, updatedAt
+    // =========================================================================
+    match /personalExpenses/{expenseId} {
+      // Any authenticated active member can view personal out-of-pocket expenses
+      allow read: if isActiveUser();
+
+      // Active members can record their personal expenses spent for company needs
+      allow create: if isActiveUser() &&
+        request.resource.data.amount is number &&
+        request.resource.data.amount > 0 &&
+        request.resource.data.createdBy == request.auth.uid;
+
+      // Administrator can update/settle any expense; Member can update their own
+      allow update: if isActiveUser() && (
+        isAdmin() ||
+        resource.data.createdBy == request.auth.uid
+      );
+
+      // Administrator can delete any expense; Member can delete their own
+      allow delete: if isActiveUser() && (
+        isAdmin() ||
+        resource.data.createdBy == request.auth.uid
+      );
+    }
+
+    // =========================================================================
+    // 6. TASKS COLLECTION (Daily Tasks, Meetings, Schedules, Payment Collections)
+    // Schema: title, category, priority, dueDate, assigneeId, assigneeName,
+    //         status, postponeCount, history, createdBy, createdAt, updatedAt
+    // =========================================================================
+    match /tasks/{taskId} {
+      // Any authenticated active team member can view tasks
+      allow read: if isActiveUser();
+
+      // Active members can create tasks for themselves or teammates
+      allow create: if isActiveUser();
+
+      // Any active member can update task status (mark done, postpone, edit)
+      allow update: if isActiveUser();
+
+      // Active members can delete tasks they created or if Admin
+      allow delete: if isActiveUser() && (
+        isAdmin() ||
+        resource.data.createdBy == request.auth.uid
+      );
+    }
+
     // Deny all other unmatched paths by default
     match /{document=**} {
       allow read, write: if false;

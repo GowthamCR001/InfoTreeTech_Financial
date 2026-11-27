@@ -56,6 +56,13 @@ export function formatINR(rupees, options = {}) {
 }
 
 /**
+ * Format a Rupee amount as plain number string without symbol (e.g. "1,500.00")
+ */
+export function formatCurrency(rupees) {
+  return formatINR(rupees, { includeSymbol: false });
+}
+
+/**
  * Format directly from an integer Paise value.
  */
 export function formatPaise(paise, options = {}) {

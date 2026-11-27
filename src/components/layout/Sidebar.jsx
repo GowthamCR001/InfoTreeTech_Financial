@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { 
   LayoutDashboard, 
   Receipt, 
+  Wallet,
   BarChart3, 
   Settings, 
   ShieldAlert, 
@@ -11,7 +12,8 @@ import {
   HelpCircle,
   Edit2,
   Check,
-  X
+  X,
+  CheckSquare
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { Badge } from '../common/Badge';
@@ -41,6 +43,8 @@ export function Sidebar({ currentTab, onSelectTab, onOpenSetupGuide, isMobileOpe
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'transactions', label: 'Transaction Register', icon: Receipt },
+    { id: 'personal-expenses', label: 'Personal Spends', icon: Wallet },
+    { id: 'tasks', label: 'Tasks & Follow-ups', icon: CheckSquare },
     { id: 'reports', label: 'Financial Reports', icon: BarChart3 },
     ...(isAdmin ? [
       { id: 'settings', label: 'Company Settings', icon: Settings, adminOnly: true },
